@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>everywhere. — see your year on a map</title>
+<meta name="description" content="Drop your Google Maps Timeline export and press play. everywhere. turns your year into a cinematic replay on a map — city by city, flight by flight. 100% in your browser; nothing is ever uploaded.">
+<meta name="theme-color" content="#0B0E14">
+<meta name="color-scheme" content="dark">
+
+<!-- Canonical / social. NOTE: update the base URL below to your real domain after deploying to Vercel. -->
+<link rel="canonical" href="https://everywhere.vercel.app/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="everywhere.">
+<meta property="og:title" content="everywhere. — see your year on a map">
+<meta property="og:description" content="Drop your Google Timeline export and press play. Watch your year redraw itself on a map — city by city, flight by flight. Nothing leaves your browser.">
+<meta property="og:url" content="https://everywhere.vercel.app/">
+<meta property="og:image" content="https://everywhere.vercel.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="everywhere. — a route arcing across a dark map from a walk to a flight">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="everywhere. — see your year on a map">
+<meta name="twitter:description" content="Drop your Google Timeline export and press play. Watch your year redraw itself on a map. Nothing leaves your browser.">
+<meta name="twitter:image" content="https://everywhere.vercel.app/og.png">
+
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://basemaps.cartocdn.com">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Space+Grotesk:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#0B0E14; --panel:rgba(19,24,38,.86); --panel-solid:#131826;
+  --line:rgba(138,147,166,.18);
+  --text:#E8ECF4; --muted:#8A93A6;
+  --fly:#FFC857; --drive:#3EE0C1; --walk:#FF5C8A; --train:#A78BFA;
+  --subway:#60A5FA; --bus:#B4E33D; --ferry:#4CC9F0; --moto:#FF7A59; --misc:#9FB0C8;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{background:var(--ink);color:var(--text);font-family:'Space Grotesk',system-ui,sans-serif;overflow:hidden}
+button{font-family:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--fly);outline-offset:2px;border-radius:4px}
+
+/* ---------- LANDING ---------- */
+#landing{position:fixed;inset:0;z-index:500;background:var(--ink);overflow-y:auto;transition:opacity .5s}
+#landing.hidden{opacity:0;pointer-events:none}
+.land-wrap{max-width:880px;margin:0 auto;padding:48px 24px 80px;position:relative}
+.wordmark{font-family:'Unbounded',sans-serif;font-weight:700;font-size:clamp(34px,6vw,58px);letter-spacing:-.02em}
+.wordmark .dot{color:var(--fly)}
+.tagline{margin-top:14px;font-size:clamp(16px,2.4vw,20px);color:var(--muted);max-width:34em;line-height:1.5}
+.tagline b{color:var(--text);font-weight:600}
+/* animated route across hero */
+.hero-route{position:absolute;top:10px;right:0;width:min(46%,340px);opacity:.9;pointer-events:none}
+.hero-route path{stroke-dasharray:6 8;animation:dash 14s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-560}}
+@media (prefers-reduced-motion: reduce){.hero-route path{animation:none}}
+@media (max-width:640px){.hero-route{display:none}}
+
+.dropzone{margin-top:44px;border:1.5px dashed rgba(255,200,87,.45);border-radius:18px;padding:38px 28px;text-align:center;background:rgba(255,200,87,.04);transition:border-color .2s,background .2s}
+.dropzone.drag{border-color:var(--fly);background:rgba(255,200,87,.1)}
+.dz-big{font-size:19px;font-weight:600}
+.dz-sub{margin-top:6px;color:var(--muted);font-size:14px}
+.dz-btn{margin-top:18px;background:var(--fly);color:#221a05;border:none;border-radius:999px;padding:13px 30px;font-size:16px;font-weight:600}
+.dz-btn:hover{filter:brightness(1.08)}
+.demo-link{margin-top:14px;display:inline-block;background:none;border:none;color:var(--muted);font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.demo-link:hover{color:var(--text)}
+.privacy{margin-top:16px;font-size:13px;color:var(--muted);display:flex;gap:8px;justify-content:center;align-items:center}
+.privacy .lock{color:var(--drive)}
+
+.howto{margin-top:52px}
+.howto h2{font-family:'Unbounded',sans-serif;font-weight:500;font-size:15px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.paths{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}
+@media (max-width:640px){.paths{grid-template-columns:1fr}}
+.path-card{background:var(--panel-solid);border:1px solid var(--line);border-radius:14px;padding:20px 22px}
+.path-card h3{font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px}
+.os-chip{font-family:'Space Mono',monospace;font-size:11px;padding:2px 8px;border-radius:6px;background:rgba(138,147,166,.15);color:var(--muted)}
+.path-card ol{margin:14px 0 0 18px;color:var(--muted);font-size:14px;line-height:1.85}
+.path-card li b{color:var(--text);font-weight:500}
+.note{margin-top:18px;font-size:13px;color:var(--muted);line-height:1.6}
+.err{margin-top:16px;color:#FF7A7A;font-size:14px;display:none;text-align:center}
+
+/* ---------- APP ---------- */
+#map{position:fixed;inset:0;z-index:1;background:var(--ink)}
+.topbar{position:fixed;top:0;left:0;right:0;z-index:400;display:flex;align-items:center;gap:10px;padding:12px 16px;pointer-events:none}
+.topbar>*{pointer-events:auto}
+.brand{font-family:'Unbounded',sans-serif;font-weight:700;font-size:18px;text-shadow:0 2px 12px rgba(0,0,0,.7)}
+.brand .dot{color:var(--fly)}
+.spacer{flex:1}
+.chip-btn{background:var(--panel);backdrop-filter:blur(8px);border:1px solid var(--line);color:var(--text);border-radius:999px;padding:8px 16px;font-size:13px;font-weight:500}
+.chip-btn:hover{border-color:var(--muted)}
+.chip-btn.gold{background:var(--fly);color:#221a05;border-color:transparent;font-weight:600}
+
+.stats{position:fixed;left:16px;top:64px;z-index:400;width:250px;background:var(--panel);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:16px;padding:18px;max-height:calc(100% - 170px);overflow-y:auto}
+.big-km{font-family:'Unbounded',sans-serif;font-weight:700;font-size:30px;line-height:1.05}
+.big-km small{font-size:14px;font-weight:500;color:var(--muted)}
+.sub-stats{display:flex;gap:14px;margin-top:10px}
+.sub-stats div{font-family:'Space Mono',monospace;font-size:12px;color:var(--muted)}
+.sub-stats b{display:block;font-size:16px;color:var(--text);font-family:'Space Grotesk',sans-serif;font-weight:600}
+.legend{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+.legend-title{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+.mode-row{display:flex;align-items:center;gap:9px;padding:5px 6px;margin:0 -6px;border-radius:8px;background:none;border:none;color:var(--text);width:calc(100% + 12px);font-size:13px;text-align:left}
+.mode-row:hover{background:rgba(138,147,166,.1)}
+.mode-row.off{opacity:.32}
+.swatch{width:18px;height:4px;border-radius:2px;flex:none}
+.mode-km{margin-left:auto;font-family:'Space Mono',monospace;font-size:11px;color:var(--muted)}
+.stats-toggle{display:none}
+
+.scrub{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:400;width:min(720px,calc(100% - 32px));background:var(--panel);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:16px;padding:12px 18px;display:flex;align-items:center;gap:14px}
+.play{width:42px;height:42px;flex:none;border-radius:50%;border:none;background:var(--fly);color:#221a05;font-size:16px;display:flex;align-items:center;justify-content:center}
+.play:hover{filter:brightness(1.08)}
+.scrub-mid{flex:1;min-width:0}
+.scrub-date{font-family:'Space Mono',monospace;font-size:12px;color:var(--fly);margin-bottom:4px}
+input[type=range]{width:100%;accent-color:var(--fly);height:4px}
+.scrub-ends{display:flex;justify-content:space-between;font-family:'Space Mono',monospace;font-size:10px;color:var(--muted);margin-top:3px}
+
+.toast{position:fixed;bottom:96px;left:50%;transform:translateX(-50%) translateY(8px);z-index:600;background:var(--panel-solid);border:1px solid var(--line);border-radius:10px;padding:10px 18px;font-size:14px;opacity:0;transition:.25s;pointer-events:none}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* cinema HUD */
+.hud{position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:400;text-align:center;pointer-events:none;opacity:0;transition:opacity .4s}
+.hud.show{opacity:1}
+.hud-date{font-family:'Space Mono',monospace;font-weight:700;font-size:clamp(20px,4vw,30px);text-shadow:0 2px 16px rgba(0,0,0,.85)}
+.hud-sub{font-family:'Space Mono',monospace;font-size:12px;color:var(--fly);margin-top:4px;text-shadow:0 2px 10px rgba(0,0,0,.85)}
+.speed{flex:none;background:none;border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:6px 10px;font-family:'Space Mono',monospace;font-size:12px}
+.speed:hover{color:var(--text);border-color:var(--muted)}
+
+#loading{position:fixed;inset:0;z-index:700;background:rgba(11,14,20,.92);display:none;align-items:center;justify-content:center;flex-direction:column;gap:16px}
+#loading.show{display:flex}
+.spinner{width:44px;height:44px;border:3px solid var(--line);border-top-color:var(--fly);border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#loading p{color:var(--muted);font-size:14px}
+
+@media (max-width:720px){
+  .stats{left:12px;right:12px;width:auto;top:auto;bottom:96px;max-height:38vh;display:none}
+  .stats.open{display:block}
+  .stats-toggle{display:inline-block}
+  .brand{font-size:15px}
+  .chip-btn{padding:7px 12px;font-size:12px}
+}
+.leaflet-control-attribution{background:rgba(11,14,20,.7)!important;color:var(--muted)!important;font-size:10px!important}
+.leaflet-control-attribution a{color:var(--muted)!important}
+</style>
+</head>
+<body>
+
+<!-- ============ LANDING ============ -->
+<div id="landing">
+  <div class="land-wrap">
+    <svg class="hero-route" viewBox="0 0 340 200" fill="none" aria-hidden="true">
+      <path d="M8 176 C60 150 60 100 120 96 S200 130 232 92 300 20 332 14" stroke="#FFC857" stroke-width="2.5" stroke-linecap="round"/>
+      <circle cx="8" cy="176" r="4" fill="#FF5C8A"/><circle cx="120" cy="96" r="4" fill="#3EE0C1"/>
+      <circle cx="232" cy="92" r="4" fill="#A78BFA"/><circle cx="332" cy="14" r="5" fill="#FFC857"/>
+    </svg>
+
+    <div class="wordmark">everywhere<span class="dot">.</span> <span style="font-family:'Space Mono',monospace;font-size:13px;color:var(--muted);font-weight:400">v2.2</span></div>
+    <p class="tagline">Your phone has been quietly drawing a map of your life. <b>Drop your Google Timeline export</b> and press play — the camera follows your year city by city, flies with every flight, and lands where you landed.</p>
+
+    <div class="dropzone" id="dropzone">
+      <div class="dz-big">Drop your <span style="font-family:'Space Mono',monospace">Timeline.json</span> here</div>
+      <div class="dz-sub">or</div>
+      <button class="dz-btn" id="pickBtn">Choose file</button>
+      <input type="file" id="fileInput" accept=".json,application/json" hidden>
+      <div><button class="demo-link" id="demoBtn">No file yet? Watch a demo journey first</button></div>
+      <div class="privacy"><span class="lock">🔒</span> Your file never leaves this page — everything runs in your browser. Nothing is uploaded.</div>
+      <div class="err" id="err"></div>
+    </div>
+
+    <div class="howto">
+      <h2>How to get your file (2 minutes)</h2>
+      <div class="paths">
+        <div class="path-card">
+          <h3>Android <span class="os-chip">phone settings, not Maps</span></h3>
+          <ol>
+            <li>Open phone <b>Settings</b></li>
+            <li><b>Location</b> → <b>Location Services</b></li>
+            <li>Tap <b>Timeline</b></li>
+            <li>Tap <b>Export Timeline data</b></li>
+            <li>Grab <b>Timeline.json</b> from Downloads</li>
+          </ol>
+        </div>
+        <div class="path-card">
+          <h3>iPhone <span class="os-chip">inside Google Maps</span></h3>
+          <ol>
+            <li>Open <b>Google Maps</b></li>
+            <li>Tap your <b>profile picture</b> → <b>Settings</b></li>
+            <li>Tap <b>Personal Content</b></li>
+            <li>Tap <b>Export Timeline Data</b></li>
+            <li>Save the file, then AirDrop / email it to yourself</li>
+          </ol>
+        </div>
+      </div>
+      <p class="note">Timeline must be turned on in Google Maps for data to exist (it is for most people). Old Google Takeout "Semantic Location History" files work here too. Big files are fine — a full year is usually 30–70&nbsp;MB and takes a few seconds to load.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ============ APP ============ -->
+<div id="map"></div>
+
+<div class="topbar" id="topbar" style="display:none">
+  <div class="brand">everywhere<span class="dot">.</span></div>
+  <div class="spacer"></div>
+  <button class="chip-btn stats-toggle" id="statsToggle">Stats</button>
+  <button class="chip-btn" id="newFileBtn">New file</button>
+  <button class="chip-btn gold" id="shareBtn">Copy my stats</button>
+</div>
+
+<aside class="stats" id="statsPanel" style="display:none">
+  <div class="big-km" id="totalKm">0 <small>km</small></div>
+  <div class="sub-stats">
+    <div><b id="statDays">0</b>days</div>
+    <div><b id="statPlaces">0</b>places</div>
+    <div><b id="statPoints">0</b>GPS pts</div>
+  </div>
+  <div class="legend">
+    <div class="legend-title">Tap to show / hide</div>
+    <div id="legendRows"></div>
+  </div>
+</aside>
+
+<div class="hud" id="hud"><div class="hud-date" id="hudDate">—</div><div class="hud-sub" id="hudSub"></div></div>
+
+<div class="scrub" id="scrubBar" style="display:none">
+  <button class="play" id="playBtn" aria-label="Play the film of your year">▶</button>
+  <button class="speed" id="speedBtn" aria-label="Playback speed">1×</button>
+  <div class="scrub-mid">
+    <div class="scrub-date" id="scrubDate">—</div>
+    <input type="range" id="scrubRange" min="0" max="100" value="100" aria-label="Timeline position">
+    <div class="scrub-ends"><span id="dateStart">—</span><span id="dateEnd">—</span></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<div id="loading"><div class="spinner"></div><p id="loadingMsg">Reading your timeline…</p></div>
+
+<script>
+'use strict';
+/* ================= MODES ================= */
+const MODES = {
+  FLYING:{label:'Flights',color:'#FFC857'},
+  IN_TRAIN:{label:'Trains',color:'#A78BFA'},
+  IN_SUBWAY:{label:'Metro',color:'#60A5FA'},
+  IN_PASSENGER_VEHICLE:{label:'Driving',color:'#3EE0C1'},
+  MOTORCYCLING:{label:'Motorbike',color:'#FF7A59'},
+  IN_BUS:{label:'Bus',color:'#B4E33D'},
+  IN_FERRY:{label:'Ferry',color:'#4CC9F0'},
+  WALKING:{label:'Walking',color:'#FF5C8A'},
+  OTHER:{label:'Other moves',color:'#9FB0C8'}
+};
+const MODE_ALIASES = {RUNNING:'WALKING',CYCLING:'MOTORCYCLING',IN_TRAM:'IN_SUBWAY',IN_VEHICLE:'IN_PASSENGER_VEHICLE',IN_TAXI:'IN_PASSENGER_VEHICLE',IN_CAR:'IN_PASSENGER_VEHICLE'};
+const normMode = t => MODES[t] ? t : (MODES[MODE_ALIASES[t]] ? MODE_ALIASES[t] : 'OTHER');
+
+/* ================= PARSING ================= */
+function parseLatLng(s){
+  if(typeof s !== 'string') return null;
+  s = s.replace(/^geo:/,'').replace(/°/g,'');
+  const parts = s.split(',');
+  if(parts.length < 2) return null;
+  const lat = parseFloat(parts[0]), lng = parseFloat(parts[1]);
+  if(isNaN(lat) || isNaN(lng)) return null;
+  return [lat,lng];
+}
+const e7 = v => (typeof v === 'number') ? v/1e7 : null;
+const dayOf = iso => iso ? iso.slice(0,10) : null;
+const RAD = Math.PI/180;
+function meters(a,b){ /* haversine */
+  const dLa=(b[0]-a[0])*RAD, dLn=(b[1]-a[1])*RAD;
+  const x=Math.sin(dLa/2)**2 + Math.cos(a[0]*RAD)*Math.cos(b[0]*RAD)*Math.sin(dLn/2)**2;
+  return 12742000*Math.asin(Math.sqrt(x));
+}
+
+/* Returns {features, stats} — features: {day, ts, mode, pts, kind} */
+function parseTimeline(json){
+  let segs = null, oldObjs = null;
+  if(Array.isArray(json)) segs = json;
+  else if(json && Array.isArray(json.semanticSegments)) segs = json.semanticSegments;
+  else if(json && Array.isArray(json.timelineObjects)) oldObjs = json.timelineObjects;
+  else throw new Error('This doesn\u2019t look like a Google Timeline export. Expected "semanticSegments" (phone export) or "timelineObjects" (old Takeout).');
+
+  const features = [];
+  const stats = {kmByMode:{}, dayKm:{}, points:0, days:new Set(), places:new Set(), minTs:Infinity, maxTs:-Infinity};
+  const bump = (mode,m,day)=>{
+    stats.kmByMode[mode]=(stats.kmByMode[mode]||0)+m/1000;
+    if(day) stats.dayKm[day]=(stats.dayKm[day]||0)+m/1000;
+  };
+  const seen = ts => {if(ts<stats.minTs)stats.minTs=ts; if(ts>stats.maxTs)stats.maxTs=ts;};
+
+  if(segs){
+    /* Pass 1: activity intervals for time-join colouring of raw paths */
+    const acts = [];
+    for(const s of segs){
+      if(!s.activity) continue;
+      const t0 = Date.parse(s.startTime), t1 = Date.parse(s.endTime);
+      if(isNaN(t0)||isNaN(t1)) continue;
+      acts.push({t0,t1,mode:normMode(s.activity.topCandidate?.type)});
+    }
+    acts.sort((a,b)=>a.t0-b.t0);
+    const starts = acts.map(a=>a.t0);
+    const TOL = 10*60000; /* 10-min tolerance around activity intervals */
+    const modeAt = ts => {
+      let lo=0, hi=starts.length-1, best=-1;
+      while(lo<=hi){const mid=(lo+hi)>>1; if(starts[mid]<=ts+TOL){best=mid;lo=mid+1}else hi=mid-1;}
+      for(let i=best;i>=0 && i>best-6;i--) if(acts[i] && ts>=acts[i].t0-TOL && ts<=acts[i].t1+TOL) return acts[i].mode;
+      return 'OTHER';
+    };
+
+    for(const s of segs){
+      const ts = Date.parse(s.startTime);
+      const day = dayOf(s.startTime);
+      if(s.timelinePath && s.timelinePath.length > 1){
+        /* split path into mode-runs; drop stationary jitter in untagged runs */
+        let run=null, prevPt=null;
+        for(const p of s.timelinePath){
+          const pt = parseLatLng(p.point); if(!pt) continue;
+          stats.points++;
+          const pts2 = Date.parse(p.time || s.startTime);
+          if(!isNaN(pts2)) seen(pts2);
+          const m = modeAt(isNaN(pts2)?ts:pts2);
+          const jitter = (m==='OTHER' && prevPt && meters(prevPt,pt) < 120);
+          if(jitter){
+            if(run && run.pts.length>1) features.push(run);
+            run = null;
+          }
+          else if(run && run.mode===m) run.pts.push(pt);
+          else{
+            if(run && run.pts.length>1) features.push(run);
+            run = {day, ts, mode:m, pts: (run && run.mode!==m) ? [run.pts[run.pts.length-1],pt] : [pt], kind:'path'};
+          }
+          prevPt = pt;
+        }
+        if(run && run.pts.length>1) features.push(run);
+        if(day) stats.days.add(day);
+        if(!isNaN(ts)) seen(ts);
+      }
+      else if(s.activity){
+        const a = s.activity;
+        const mode = normMode(a.topCandidate?.type);
+        const p0 = parseLatLng(a.start?.latLng), p1 = parseLatLng(a.end?.latLng);
+        if(a.distanceMeters) bump(mode, a.distanceMeters, day);
+        if(day) stats.days.add(day);
+        if(!isNaN(ts)) seen(ts);
+        /* long-haul straight/arc lines: flights always; train/ferry when GPS trace is sparse */
+        if(p0 && p1 && (mode==='FLYING' || ((mode==='IN_TRAIN'||mode==='IN_FERRY') && (a.distanceMeters||0)>30000))){
+          features.push({day, ts, mode, pts:[p0,p1], kind: mode==='FLYING'?'arc':'line'});
+        }
+      }
+      else if(s.visit){
+        const pid = s.visit.topCandidate?.placeId;
+        if(pid) stats.places.add(pid);
+        if(day) stats.days.add(day);
+        if(!isNaN(ts)) seen(ts);
+      }
+    }
+  }
+  else { /* old Takeout Semantic Location History */
+    for(const o of oldObjs){
+      if(o.activitySegment){
+        const a = o.activitySegment;
+        const t = a.duration?.startTimestamp || a.duration?.startTimestampMs;
+        const ts = Date.parse(t); const day = dayOf(t);
+        const mode = normMode(a.activityType);
+        if(a.distance) bump(mode, a.distance, day);
+        if(day) stats.days.add(day);
+        if(!isNaN(ts)) seen(ts);
+        let pts = [];
+        const wps = a.waypointPath?.waypoints || a.simplifiedRawPath?.points;
+        if(wps && wps.length>1){
+          pts = wps.map(w=>[e7(w.latE7 ?? w.latitudeE7), e7(w.lngE7 ?? w.longitudeE7)]).filter(p=>p[0]!=null);
+          stats.points += pts.length;
+        }
+        if(pts.length>1) features.push({day, ts, mode, pts, kind: mode==='FLYING'?'arc':'path'});
+        else{
+          const p0=[e7(a.startLocation?.latitudeE7),e7(a.startLocation?.longitudeE7)];
+          const p1=[e7(a.endLocation?.latitudeE7),e7(a.endLocation?.longitudeE7)];
+          if(p0[0]!=null && p1[0]!=null) features.push({day, ts, mode, pts:[p0,p1], kind: mode==='FLYING'?'arc':'line'});
+        }
+      } else if(o.placeVisit){
+        const v=o.placeVisit;
+        if(v.location?.placeId) stats.places.add(v.location.placeId);
+        const t=v.duration?.startTimestamp; const day=dayOf(t);
+        if(day) stats.days.add(day);
+        const ts=Date.parse(t); if(!isNaN(ts)) seen(ts);
+      }
+    }
+  }
+  if(!features.length) throw new Error('The file parsed, but no routes were found in it. If Timeline was recently enabled there may not be data yet.');
+  features.sort((a,b)=>a.ts-b.ts);
+  return {features, stats};
+}
+
+/* ================= ARCS ================= */
+function arcPoints(p0,p1){
+  const n=48, out=[];
+  const mx=(p0[0]+p1[0])/2, my=(p0[1]+p1[1])/2;
+  const dx=p1[0]-p0[0], dy=p1[1]-p0[1];
+  const dist=Math.sqrt(dx*dx+dy*dy);
+  const cx=mx - dy*0.18, cy=my + dx*0.18; /* perpendicular bulge */
+  for(let i=0;i<=n;i++){
+    const t=i/n, u=1-t;
+    out.push([u*u*p0[0]+2*u*t*cx+t*t*p1[0], u*u*p0[1]+2*u*t*cy+t*t*p1[1]]);
+  }
+  return dist<0.01 ? [p0,p1] : out;
+}
+
+/* ================= APP STATE ================= */
+let map=null, canvasRenderer=null, layerGroup=null;
+let FEATURES=[], DAYS=[], STATS=null;
+let FEATPREFIX=[], KMPREFIX=[], FILM=[];
+let enabled = Object.fromEntries(Object.keys(MODES).map(k=>[k,true]));
+let enabledVer = 0;
+let SPEED = 1;
+let cineToken = 0, playing=false, playTimer=null;
+let lastRender = {count:-1, ver:-1};
+
+const $ = id => document.getElementById(id);
+const fmtKm = km => km>=1000 ? (km/1000).toFixed(1).replace(/\.0$/,'')+'k' : Math.round(km).toLocaleString();
+const fmtDate = d => new Date(d+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'2-digit'});
+
+function initMap(){
+  if(map) return;
+  map = L.map('map',{zoomControl:false, attributionControl:true, preferCanvas:true, worldCopyJump:true});
+  L.control.zoom({position:'bottomright'}).addTo(map);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{
+    attribution:'&copy; OpenStreetMap &copy; CARTO', subdomains:'abcd', maxZoom:19
+  }).addTo(map);
+  canvasRenderer = L.canvas({padding:0.4});
+  layerGroup = L.layerGroup().addTo(map);
+}
+
+function render(dayCutoffIdx, force){
+  const cutDay = DAYS[Math.min(dayCutoffIdx, DAYS.length-1)];
+  const count = FEATPREFIX.length ? FEATPREFIX[Math.min(dayCutoffIdx, DAYS.length-1)] : Infinity;
+  if(!force && count===lastRender.count && enabledVer===lastRender.ver) return;
+  lastRender = {count, ver:enabledVer};
+  layerGroup.clearLayers();
+  for(const f of FEATURES){
+    if(f.day > cutDay) break;
+    if(!enabled[f.mode]) continue;
+    const color = MODES[f.mode].color;
+    if(f.kind==='arc'){
+      const pts = arcPoints(f.pts[0], f.pts[f.pts.length-1]);
+      L.polyline(pts,{renderer:canvasRenderer,color,weight:6,opacity:0.16,interactive:false}).addTo(layerGroup);
+      L.polyline(pts,{renderer:canvasRenderer,color,weight:1.8,opacity:0.95,interactive:false}).addTo(layerGroup);
+    } else {
+      L.polyline(f.pts,{renderer:canvasRenderer,color,weight: f.kind==='line'?1.6:2.2,opacity: f.kind==='line'?0.55:0.8,dashArray: f.kind==='line'?'4 6':null,interactive:false}).addTo(layerGroup);
+    }
+  }
+}
+
+function fitAll(){
+  let minLa=90,maxLa=-90,minLn=180,maxLn=-180;
+  for(const f of FEATURES) for(const p of f.pts){
+    if(p[0]<minLa)minLa=p[0]; if(p[0]>maxLa)maxLa=p[0];
+    if(p[1]<minLn)minLn=p[1]; if(p[1]>maxLn)maxLn=p[1];
+  }
+  map.fitBounds([[minLa,minLn],[maxLa,maxLn]],{padding:[60,60]});
+}
+
+function buildLegend(){
+  const wrap = $('legendRows'); wrap.innerHTML='';
+  const km = STATS.kmByMode;
+  const order = Object.keys(MODES).filter(m => (km[m]||0)>0 || FEATURES.some(f=>f.mode===m));
+  for(const m of order){
+    const row = document.createElement('button');
+    row.className='mode-row'; row.setAttribute('aria-pressed','true');
+    row.innerHTML = `<span class="swatch" style="background:${MODES[m].color}"></span>${MODES[m].label}<span class="mode-km">${km[m]?fmtKm(km[m])+' km':''}</span>`;
+    row.onclick = ()=>{
+      enabled[m]=!enabled[m];
+      enabledVer++;
+      row.classList.toggle('off',!enabled[m]);
+      row.setAttribute('aria-pressed',String(enabled[m]));
+      render(+$('scrubRange').value);
+    };
+    wrap.appendChild(row);
+  }
+}
+
+function showApp(){
+  $('landing').classList.add('hidden');
+  $('topbar').style.display='flex';
+  $('statsPanel').style.display='';
+  $('scrubBar').style.display='flex';
+  setTimeout(()=>map.invalidateSize(),50);
+}
+
+function loadData(json){
+  const {features, stats} = parseTimeline(json);
+  FEATURES = features; STATS = stats;
+  DAYS = [...stats.days].sort();
+  /* prefix sums per day index: cumulative feature count + cumulative km */
+  const dIdx = new Map(DAYS.map((d,i)=>[d,i]));
+  const perDayFeat = new Array(DAYS.length).fill(0);
+  for(const f of FEATURES){const i=dIdx.get(f.day); if(i!=null) perDayFeat[i]++;}
+  FEATPREFIX = []; let acc=0;
+  for(let i=0;i<DAYS.length;i++){acc+=perDayFeat[i]; FEATPREFIX.push(acc);}
+  KMPREFIX = []; let kacc=0;
+  for(let i=0;i<DAYS.length;i++){kacc+=(stats.dayKm[DAYS[i]]||0); KMPREFIX.push(kacc);}
+  FILM = buildFilm();
+  lastRender = {count:-1, ver:-1};
+  initMap();
+
+  /* stats UI */
+  const totalKm = Object.values(stats.kmByMode).reduce((a,b)=>a+b,0);
+  $('totalKm').innerHTML = `${Math.round(totalKm).toLocaleString()} <small>km</small>`;
+  $('statDays').textContent = DAYS.length.toLocaleString();
+  $('statPlaces').textContent = stats.places.size.toLocaleString();
+  $('statPoints').textContent = stats.points>=1000 ? (stats.points/1000).toFixed(0)+'k' : stats.points;
+  buildLegend();
+
+  /* scrubber */
+  const r = $('scrubRange');
+  r.max = DAYS.length-1; r.value = DAYS.length-1;
+  $('dateStart').textContent = fmtDate(DAYS[0]);
+  $('dateEnd').textContent = fmtDate(DAYS[DAYS.length-1]);
+  $('scrubDate').textContent = 'Full journey — ' + fmtDate(DAYS[0]) + ' → ' + fmtDate(DAYS[DAYS.length-1]);
+
+  showApp();
+  render(DAYS.length-1);
+  fitAll();
+}
+
+/* ================= THE FILM ================= */
+/* Cluster days into location chapters; travel features become camera transitions. */
+function buildFilm(){
+  const idx=new Map(DAYS.map((d,i)=>[d,i]));
+  const agg=DAYS.map(()=>({sla:0,sln:0,n:0,bb:[90,-90,180,-180],travel:[]}));
+  const grow=(a,p)=>{if(p[0]<a.bb[0])a.bb[0]=p[0];if(p[0]>a.bb[1])a.bb[1]=p[0];if(p[1]<a.bb[2])a.bb[2]=p[1];if(p[1]>a.bb[3])a.bb[3]=p[1];};
+  for(const f of FEATURES){
+    const i=idx.get(f.day); if(i==null)continue;
+    const a=agg[i];
+    const span=meters(f.pts[0],f.pts[f.pts.length-1]);
+    if(span>80000) a.travel.push(f);
+    if(f.kind==='path'){for(const p of f.pts){a.sla+=p[0];a.sln+=p[1];a.n++;grow(a,p);}}
+    else{grow(a,f.pts[0]);grow(a,f.pts[f.pts.length-1]);}
+  }
+  let prev=null;
+  const locus=agg.map(a=>{
+    if(a.n>0){prev=[a.sla/a.n,a.sln/a.n];return prev;}
+    if(a.travel.length){const t=a.travel[a.travel.length-1];prev=t.pts[t.pts.length-1];return prev;}
+    return prev;
+  });
+  const chapters=[];let cur=null;
+  const unionBB=(A,B)=>[Math.min(A[0],B[0]),Math.max(A[1],B[1]),Math.min(A[2],B[2]),Math.max(A[3],B[3])];
+  for(let i=0;i<DAYS.length;i++){
+    const L=locus[i];
+    if(!L){if(cur)cur.i1=i;continue;}
+    if(cur && meters(L,cur.locus)<120000){
+      cur.i1=i; cur.n++;
+      if(agg[i].n>0) cur.bb=unionBB(cur.bb,agg[i].bb);
+      cur.locus=[(cur.locus[0]*(cur.n-1)+L[0])/cur.n,(cur.locus[1]*(cur.n-1)+L[1])/cur.n];
+    } else {
+      if(cur)chapters.push(cur);
+      cur={i0:i,i1:i,n:1,locus:L,bb:agg[i].bb.slice(),entry:agg[i].travel.slice()};
+    }
+  }
+  if(cur)chapters.push(cur);
+  /* chapters -> camera steps */
+  const steps=[];
+  const toB=bb=>[[bb[0],bb[2]],[bb[1],bb[3]]];
+  let prevCh=null;
+  for(const ch of chapters){
+    const valid = ch.bb[0]<=ch.bb[1];
+    /* if the journey happened on the previous chapter's last day, borrow it for the transition */
+    if(prevCh && !ch.entry.length){
+      const borrowed = agg[prevCh.i1].travel.filter(f=>meters(f.pts[f.pts.length-1], ch.locus) < 150000);
+      if(borrowed.length) ch.entry = borrowed;
+    }
+    if(prevCh && ch.entry.length){
+      let tb=unionBB(prevCh.bb, valid?ch.bb:prevCh.bb);
+      for(const f of ch.entry) for(const p of [f.pts[0],f.pts[f.pts.length-1]]) tb=unionBB(tb,[p[0],p[0],p[1],p[1]]);
+      steps.push({kind:'travel', bounds:toB(tb), feats:ch.entry, dayIdx:ch.i0});
+    }
+    if(valid) steps.push({kind:'settle', bounds:toB(ch.bb), i0:ch.i0, i1:ch.i1, brief: ch.i1===ch.i0});
+    prevCh = valid ? ch : prevCh;
+  }
+  return steps;
+}
+
+/* ================= CINEMA RUNTIME ================= */
+const sleep = ms => new Promise(r=>setTimeout(r, ms));
+function flyP(bounds, dur, maxZoom){
+  return new Promise(res=>{
+    let done=false;
+    const fin=()=>{if(!done){done=true;map.off('moveend',fin);res();}};
+    map.once('moveend', fin);
+    setTimeout(fin, dur*1000+400);
+    try{ map.flyToBounds(bounds,{padding:[70,70], duration:dur, maxZoom: maxZoom||13}); }
+    catch(e){ fin(); }
+  });
+}
+function hudUpdate(i){
+  $('hudDate').textContent = fmtDate(DAYS[i]);
+  $('hudSub').textContent = `Day ${i+1} of ${DAYS.length} · ${Math.round(KMPREFIX[i]).toLocaleString()} km`;
+  $('scrubRange').value = i;
+  $('scrubDate').textContent = fmtDate(DAYS[i]);
+}
+async function animateTravel(feats, dur, token){
+  const temp=[];
+  const t0=performance.now();
+  return new Promise(res=>{
+    const frame=()=>{
+      if(token!==cineToken){temp.forEach(l=>map.removeLayer(l));res();return;}
+      const t=Math.min(1,(performance.now()-t0)/dur);
+      temp.forEach(l=>map.removeLayer(l)); temp.length=0;
+      for(const f of feats){
+        const full = f.kind==='arc' ? arcPoints(f.pts[0], f.pts[f.pts.length-1]) : f.pts;
+        const n = Math.max(2, Math.ceil(full.length*t));
+        const pts = full.slice(0,n);
+        const color = MODES[f.mode].color;
+        temp.push(L.polyline(pts,{color,weight:7,opacity:0.22,interactive:false}).addTo(map));
+        temp.push(L.polyline(pts,{color,weight:2.4,opacity:1,interactive:false}).addTo(map));
+        if(pts.length>1) temp.push(L.circleMarker(pts[pts.length-1],{radius:4,color,fillColor:color,fillOpacity:1,interactive:false}).addTo(map));
+      }
+      if(t<1) requestAnimationFrame(frame);
+      else setTimeout(()=>{temp.forEach(l=>map.removeLayer(l));res();},150);
+    };
+    frame();
+  });
+}
+async function startCinema(){
+  if(playing){ stopPlay(); return; }
+  if(!FILM.length){ return; }
+  /* reduced motion: simple reveal without camera flights */
+  if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+    playing=true; $('playBtn').textContent='⏸';
+    const r=$('scrubRange'); let i=0;
+    playTimer=setInterval(()=>{ i=Math.min(i+4,DAYS.length-1); r.value=i; render(i); hudUpdate(i);
+      if(i>=DAYS.length-1) stopPlay(); },120);
+    return;
+  }
+  playing=true; const token=++cineToken;
+  $('playBtn').textContent='⏸'; $('playBtn').setAttribute('aria-label','Pause the film');
+  $('hud').classList.add('show');
+  render(0,true);
+  const TICK=()=>75/SPEED, FLY=()=>1.3/Math.sqrt(SPEED), TRAVEL=()=>1500/SPEED;
+  try{
+    for(const step of FILM){
+      if(token!==cineToken) return;
+      if(step.kind==='settle'){
+        await flyP(step.bounds, step.brief?0.8/Math.sqrt(SPEED):FLY(), 13);
+        if(token!==cineToken) return;
+        for(let i=step.i0;i<=step.i1;i++){
+          if(token!==cineToken) return;
+          render(i); hudUpdate(i);
+          await sleep(TICK());
+        }
+      } else {
+        await flyP(step.bounds, FLY(), 8);
+        if(token!==cineToken) return;
+        hudUpdate(step.dayIdx);
+        await animateTravel(step.feats, TRAVEL(), token);
+        if(token!==cineToken) return;
+        render(step.dayIdx); 
+      }
+    }
+    /* finale: pull back to everything */
+    if(token===cineToken){
+      render(DAYS.length-1,true); hudUpdate(DAYS.length-1);
+      $('hudSub').textContent = `${DAYS.length} days · ${Math.round(KMPREFIX[DAYS.length-1]).toLocaleString()} km · that was your year`;
+      fitAll();
+      await sleep(2500);
+    }
+  } finally {
+    if(token===cineToken) stopPlay();
+  }
+}
+function stopPlay(){
+  playing=false; cineToken++;
+  clearInterval(playTimer);
+  try{ map.stop(); }catch(e){}
+  $('playBtn').textContent='▶'; $('playBtn').setAttribute('aria-label','Play the film of your year');
+  $('hud').classList.remove('show');
+}
+$('playBtn').onclick = startCinema;
+$('speedBtn').onclick = ()=>{
+  SPEED = SPEED>=4 ? 1 : SPEED*2;
+  $('speedBtn').textContent = SPEED+'×';
+};
+$('scrubRange').oninput = e=>{
+  stopPlay();
+  const i=+e.target.value;
+  $('scrubDate').textContent = fmtDate(DAYS[i]);
+  render(i);
+};
+
+/* ================= SHARE ================= */
+$('shareBtn').onclick = async ()=>{
+  const km = Math.round(Object.values(STATS.kmByMode).reduce((a,b)=>a+b,0)).toLocaleString();
+  const fly = STATS.kmByMode.FLYING ? Math.round(STATS.kmByMode.FLYING).toLocaleString() : null;
+  let txt = `🌍 I've been everywhere.\n${km} km across ${DAYS.length} days · ${STATS.places.size} places`;
+  if(fly) txt += `\n✈️ ${fly} km in the air`;
+  txt += `\n\nSee yours — export Google Timeline from your phone and drop it into everywhere. (ask me for the file!)`;
+  try{ await navigator.clipboard.writeText(txt); toast('Stats copied — paste anywhere'); }
+  catch(e){ toast('Couldn\u2019t copy — long-press to select'); alert(txt); }
+};
+
+function toast(msg){
+  const t=$('toast'); t.textContent=msg; t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'),2400);
+}
+
+/* ================= FILE HANDLING ================= */
+function handleFile(file){
+  if(!file) return;
+  $('err').style.display='none';
+  $('loading').classList.add('show');
+  $('loadingMsg').textContent = `Reading ${file.name} (${(file.size/1048576).toFixed(1)} MB)…`;
+  const reader = new FileReader();
+  reader.onload = ()=>{
+    /* let the spinner paint before the blocking parse */
+    setTimeout(()=>{
+      try{
+        const json = JSON.parse(reader.result);
+        loadData(json);
+      }catch(e){
+        $('err').textContent = e.message || 'Couldn\u2019t read this file.';
+        $('err').style.display='block';
+        $('landing').classList.remove('hidden');
+      }finally{
+        $('loading').classList.remove('show');
+      }
+    }, 60);
+  };
+  reader.onerror = ()=>{ $('loading').classList.remove('show'); $('err').textContent='Couldn\u2019t read the file.'; $('err').style.display='block'; };
+  reader.readAsText(file);
+}
+$('pickBtn').onclick = ()=>$('fileInput').click();
+$('fileInput').onchange = e=>handleFile(e.target.files[0]);
+const dz = $('dropzone');
+['dragenter','dragover'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('drag')}));
+['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('drag')}));
+dz.addEventListener('drop',e=>handleFile(e.dataTransfer.files[0]));
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>e.preventDefault());
+
+$('newFileBtn').onclick = ()=>{
+  stopPlay();
+  $('landing').classList.remove('hidden');
+  $('fileInput').value='';
+};
+$('statsToggle').onclick = ()=>$('statsPanel').classList.toggle('open');
+
+/* ================= DEMO ================= */
+$('demoBtn').onclick = ()=>{
+  const mk = (day,mode,pts,kmm)=>({startTime:day+'T10:00:00.000+05:30',endTime:day+'T12:00:00.000+05:30',activity:{start:{latLng:pts[0][0]+'°, '+pts[0][1]+'°'},end:{latLng:pts[1][0]+'°, '+pts[1][1]+'°'},distanceMeters:kmm*1000,topCandidate:{type:mode}}});
+  const path = (day,pts)=>({startTime:day+'T10:00:00.000+05:30',endTime:day+'T11:00:00.000+05:30',timelinePath:pts.map((p,i)=>({point:p[0]+'°, '+p[1]+'°',time:day+'T10:'+String(10+i).padStart(2,'0')+':00.000+05:30'}))});
+  const visit = (day,pid)=>({startTime:day+'T13:00:00.000+05:30',endTime:day+'T15:00:00.000+05:30',visit:{topCandidate:{placeId:pid,placeLocation:{latLng:'0°, 0°'}}}});
+  const demo = {semanticSegments:[
+    /* Gwalior wandering */
+    path('2026-03-01',[[26.214,78.18],[26.218,78.19],[26.223,78.196],[26.228,78.19],[26.223,78.182]]),
+    mk('2026-03-01','WALKING',[[26.214,78.18],[26.223,78.182]],4),
+    /* train to Delhi */
+    mk('2026-03-02','IN_TRAIN',[[26.214,78.18],[28.64,77.22]],320),
+    path('2026-03-03',[[28.64,77.22],[28.63,77.21],[28.62,77.215],[28.61,77.23],[28.6,77.24]]),
+    mk('2026-03-03','IN_SUBWAY',[[28.64,77.22],[28.6,77.24]],18),
+    visit('2026-03-03','demo1'),
+    /* flight to Bangkok */
+    mk('2026-03-05','FLYING',[[28.556,77.1],[13.69,100.75]],2960),
+    visit('2026-03-05','demo2'),
+    /* Bangkok drive + walk */
+    path('2026-03-06',[[13.69,100.75],[13.72,100.6],[13.744,100.54],[13.75,100.53]]),
+    mk('2026-03-06','IN_PASSENGER_VEHICLE',[[13.69,100.75],[13.75,100.53]],32),
+    visit('2026-03-06','demo3'),
+    /* flight south + ferry to island */
+    mk('2026-03-08','FLYING',[[13.69,100.75],[8.11,98.31]],690),
+    mk('2026-03-09','IN_FERRY',[[8.05,98.3],[7.74,98.77]],45),
+    path('2026-03-10',[[7.74,98.77],[7.744,98.775],[7.75,98.78],[7.755,98.772]]),
+    mk('2026-03-10','MOTORCYCLING',[[7.74,98.77],[7.755,98.772]],9),
+    visit('2026-03-10','demo4'),
+    /* fly home */
+    mk('2026-03-12','FLYING',[[8.11,98.31],[28.556,77.1]],3050),
+    mk('2026-03-13','IN_BUS',[[28.556,77.1],[28.46,77.03]],22),
+    visit('2026-03-13','demo5')
+  ]};
+  loadData(demo);
+  toast('Demo journey — drop your own file to see yours');
+};
+</script>
+</body>
+</html>

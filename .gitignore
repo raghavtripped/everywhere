@@ -1,0 +1,16 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Vercel
+.vercel
+
+# Logs & tmp
+*.log
+node_modules/
+
+# Never commit anyone's real location data
+Timeline.json
+*Timeline*.json
