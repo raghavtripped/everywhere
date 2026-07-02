@@ -231,6 +231,7 @@ input[type=range]{width:100%;accent-color:var(--fly);height:4px}
 <div class="scrub" id="scrubBar" style="display:none">
   <button class="play" id="playBtn" aria-label="Play the film of your year">▶</button>
   <button class="speed" id="speedBtn" aria-label="Playback speed">1×</button>
+  <button class="speed" id="camBtn" aria-label="Camera style: Follow or Classic" title="Camera style">◎ Follow</button>
   <div class="scrub-mid">
     <div class="scrub-date" id="scrubDate">—</div>
     <input type="range" id="scrubRange" min="0" max="100" value="100" aria-label="Timeline position">
@@ -413,10 +414,11 @@ function arcPoints(p0,p1){
 /* ================= APP STATE ================= */
 let map=null, canvasRenderer=null, layerGroup=null;
 let FEATURES=[], DAYS=[], STATS=null;
-let FEATPREFIX=[], KMPREFIX=[], FILM=[];
+let FEATPREFIX=[], KMPREFIX=[], FILM=[], DAYVIEW=[];
 let enabled = Object.fromEntries(Object.keys(MODES).map(k=>[k,true]));
 let enabledVer = 0;
 let SPEED = 1;
+let CAMERA_MODE = 'follow'; /* 'follow' (new, tracks day-to-day) | 'classic' (original static hold) */
 let cineToken = 0, playing=false, playTimer=null;
 let lastRender = {count:-1, ver:-1};
 
@@ -547,6 +549,12 @@ function buildFilm(){
     if(a.travel.length){const t=a.travel[a.travel.length-1];prev=t.pts[t.pts.length-1];return prev;}
     return prev;
   });
+  /* per-day framing for the follow camera: centre (with carry-forward) + own bbox */
+  DAYVIEW = agg.map((a,i)=>({
+    center: locus[i],
+    bb: (a.bb[0]<=a.bb[1]) ? a.bb.slice() : null,
+    hasActivity: a.n>0 || a.travel.length>0
+  }));
   const chapters=[];let cur=null;
   const unionBB=(A,B)=>[Math.min(A[0],B[0]),Math.max(A[1],B[1]),Math.min(A[2],B[2]),Math.max(A[3],B[3])];
   for(let i=0;i<DAYS.length;i++){
@@ -596,6 +604,102 @@ function flyP(bounds, dur, maxZoom){
     catch(e){ fin(); }
   });
 }
+
+/* -------- follow camera -------- */
+const CAM = {
+  SETTLE_MAX_MS: 6000,   /* hard cap on time in any one chapter (pre-speed) */
+  SETTLE_MIN_MS: 1800,   /* floor so short stays still register */
+  PER_DAY_MS:    900,    /* nominal budget contribution per day */
+  DAY_MAX_ZOOM:  15,     /* never zoom tighter than this */
+  FOLLOW_FLY_MS: 650,    /* per-beat camera ease duration (pre-speed) */
+  FOLLOW_MOVE_M: 300,    /* min locus movement (m) to fly rather than breathe */
+  BREATHE_PX:    26      /* pixel drift on stay-put days */
+};
+const clamp = (v,lo,hi) => Math.max(lo, Math.min(hi, v));
+/* fly to a centre+zoom, resolve on moveend (with a timeout guard) */
+function flyTo(center, zoom, dur){
+  return new Promise(res=>{
+    let done=false;
+    const fin=()=>{if(!done){done=true;map.off('moveend',fin);res();}};
+    map.once('moveend', fin);
+    setTimeout(fin, dur*1000+400);
+    try{ map.flyTo(center, zoom, {duration:dur}); }
+    catch(e){ fin(); }
+  });
+}
+/* gentle pixel drift so stay-put days aren't frozen; resolve on moveend */
+function driftP(dx, dy, dur){
+  return new Promise(res=>{
+    let done=false;
+    const fin=()=>{if(!done){done=true;map.off('moveend',fin);res();}};
+    map.once('moveend', fin);
+    setTimeout(fin, dur*1000+400);
+    try{ map.panBy([dx,dy], {duration:dur, easeLinearity:0.25}); }
+    catch(e){ fin(); }
+  });
+}
+/* {center, zoom} to frame a single day's own activity, clamped tight */
+function dayFrame(i){
+  const v = DAYVIEW[i];
+  if(!v || !v.center) return null;
+  let zoom;
+  if(v.bb && v.bb[0]<=v.bb[1] && (v.bb[1]-v.bb[0] > 1e-4 || v.bb[3]-v.bb[2] > 1e-4)){
+    try{ zoom = map.getBoundsZoom([[v.bb[0],v.bb[2]],[v.bb[1],v.bb[3]]], false, [80,80]); }
+    catch(e){ zoom = CAM.DAY_MAX_ZOOM - 1; }
+  } else {
+    zoom = CAM.DAY_MAX_ZOOM - 1; /* single-point / tiny day: comfortable close zoom */
+  }
+  return { center: v.center, zoom: Math.min(zoom, CAM.DAY_MAX_ZOOM) };
+}
+
+/* ORIGINAL behaviour, preserved verbatim: one flyToBounds then a static day-tick loop */
+async function playSettleClassic(step, token){
+  await flyP(step.bounds, step.brief?0.8/Math.sqrt(SPEED):1.3/Math.sqrt(SPEED), 13);
+  if(token!==cineToken) return;
+  for(let i=step.i0;i<=step.i1;i++){
+    if(token!==cineToken) return;
+    render(i); hudUpdate(i);
+    await sleep(75/SPEED);
+  }
+}
+
+/* NEW behaviour: camera follows the day-to-day action at an adaptive tight zoom, with a
+   per-chapter time budget so long routine stretches compress instead of dragging. */
+async function playSettleFollow(step, token){
+  const i0=step.i0, i1=step.i1, nDays=i1-i0+1;
+  const budget = clamp(nDays*CAM.PER_DAY_MS, CAM.SETTLE_MIN_MS, CAM.SETTLE_MAX_MS) / SPEED;
+  const flyDur = (CAM.FOLLOW_FLY_MS/1000) / Math.sqrt(SPEED);
+  const beats = Math.max(1, Math.min(nDays, Math.round(budget / (flyDur*1000 + 140))));
+  const stride = nDays / beats;
+  const perBeat = budget / beats;
+  /* open on the first day's own frame (fall back to the chapter box) */
+  const first = dayFrame(i0);
+  if(first) await flyTo(first.center, first.zoom, (step.brief?0.8:1.0)/Math.sqrt(SPEED));
+  else await flyP(step.bounds, 1.0/Math.sqrt(SPEED), CAM.DAY_MAX_ZOOM);
+  if(token!==cineToken) return;
+  let breathe=0;
+  for(let b=0;b<beats;b++){
+    if(token!==cineToken) return;
+    const dayIdx = Math.min(i1, i0 + Math.round((b+1)*stride) - 1);
+    render(dayIdx); hudUpdate(dayIdx);
+    const frame = dayFrame(dayIdx);
+    const cc = map.getCenter();
+    const moved = frame && meters([cc.lat, cc.lng], frame.center) > CAM.FOLLOW_MOVE_M;
+    if(moved){
+      await flyTo(frame.center, frame.zoom, flyDur);
+    } else {
+      /* stayed put: subtle alternating drift so the frame breathes */
+      const dir = (breathe++ % 2) ? 1 : -1;
+      await driftP(CAM.BREATHE_PX*dir, Math.round(CAM.BREATHE_PX*0.4)*dir, flyDur);
+    }
+    if(token!==cineToken) return;
+    await sleep(Math.max(50, perBeat - flyDur*1000));
+  }
+}
+
+function playSettle(step, token){
+  return CAMERA_MODE==='classic' ? playSettleClassic(step, token) : playSettleFollow(step, token);
+}
 function hudUpdate(i){
   $('hudDate').textContent = fmtDate(DAYS[i]);
   $('hudSub').textContent = `Day ${i+1} of ${DAYS.length} · ${Math.round(KMPREFIX[i]).toLocaleString()} km`;
@@ -640,18 +744,13 @@ async function startCinema(){
   $('playBtn').textContent='⏸'; $('playBtn').setAttribute('aria-label','Pause the film');
   $('hud').classList.add('show');
   render(0,true);
-  const TICK=()=>75/SPEED, FLY=()=>1.3/Math.sqrt(SPEED), TRAVEL=()=>1500/SPEED;
+  const FLY=()=>1.3/Math.sqrt(SPEED), TRAVEL=()=>1500/SPEED;
   try{
     for(const step of FILM){
       if(token!==cineToken) return;
       if(step.kind==='settle'){
-        await flyP(step.bounds, step.brief?0.8/Math.sqrt(SPEED):FLY(), 13);
+        await playSettle(step, token);
         if(token!==cineToken) return;
-        for(let i=step.i0;i<=step.i1;i++){
-          if(token!==cineToken) return;
-          render(i); hudUpdate(i);
-          await sleep(TICK());
-        }
       } else {
         await flyP(step.bounds, FLY(), 8);
         if(token!==cineToken) return;
@@ -683,6 +782,13 @@ $('playBtn').onclick = startCinema;
 $('speedBtn').onclick = ()=>{
   SPEED = SPEED>=4 ? 1 : SPEED*2;
   $('speedBtn').textContent = SPEED+'×';
+};
+$('camBtn').onclick = ()=>{
+  CAMERA_MODE = CAMERA_MODE==='follow' ? 'classic' : 'follow';
+  $('camBtn').textContent = CAMERA_MODE==='follow' ? '◎ Follow' : '▦ Classic';
+  toast(CAMERA_MODE==='follow'
+    ? 'Follow camera — tracks you day to day (applies next chapter)'
+    : 'Classic camera — static hold per place (applies next chapter)');
 };
 $('scrubRange').oninput = e=>{
   stopPlay();
