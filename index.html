@@ -606,27 +606,31 @@ function flyP(bounds, dur, maxZoom){
 }
 
 /* -------- follow camera -------- */
+/* Zoom is driven by the SCALE of movement: each beat the camera frames the span
+   between where you were and where you are now (unioned with the day's own
+   activity), never tighter than a whole city. So a small in-city hop stays at
+   city scale, a cross-town day-trip pulls back to regional/state scale, and the
+   big country/continent jumps are handled by the between-chapter travel steps
+   (which already zoom out to fit both places). Linger scales with the log of how
+   long you stayed; ease speed scales with how far the camera is moving. */
 const CAM = {
-  SETTLE_MAX_MS: 6000,   /* hard cap on time in any one chapter (pre-speed) */
-  SETTLE_MIN_MS: 1800,   /* floor so short stays still register */
-  PER_DAY_MS:    900,    /* nominal budget contribution per day */
-  DAY_MAX_ZOOM:  15,     /* never zoom tighter than this */
-  FOLLOW_FLY_MS: 650,    /* per-beat camera ease duration (pre-speed) */
-  FOLLOW_MOVE_M: 300,    /* min locus movement (m) to fly rather than breathe */
-  BREATHE_PX:    26      /* pixel drift on stay-put days */
+  SETTLE_MIN_MS:   2200,  /* floor: a one-day stop still registers */
+  SETTLE_MAX_MS:   7000,  /* cap: even a 118-day stay won't drag past this */
+  SETTLE_BASE_MS:  1500,  /* base linger, before the log-of-days bonus */
+  SETTLE_PER_LOG:  1000,  /* extra ms per doubling of stay length */
+  BEAT_MS:         800,   /* target wall-time per camera beat -> #beats */
+  CITY_MIN_DEG:    0.14,  /* ~15 km: min framed span so small moves show the whole city */
+  SETTLE_MAX_ZOOM: 13,    /* never zoom in tighter than this */
+  FLY_MIN_MS:      450,   /* quickest ease (a small in-city nudge) */
+  FLY_MAX_MS:      1700,  /* slowest ease (a big cross-region move) */
+  FLY_PER_SQRTKM:  120,   /* ease grows with sqrt(distance moved) */
+  FOLLOW_MOVE_M:   400,   /* below this a day "stayed put" -> breathe, don't fly */
+  BREATHE_PX:      24,    /* pixel drift on stay-put days */
+  TRAVEL_MIN_MS:   1100,  /* between-chapter fly: short hop */
+  TRAVEL_MAX_MS:   2800,  /* between-chapter fly: intercontinental */
+  TRAVEL_PER_SQRTKM: 20   /* travel fly grows with sqrt(jump distance) */
 };
 const clamp = (v,lo,hi) => Math.max(lo, Math.min(hi, v));
-/* fly to a centre+zoom, resolve on moveend (with a timeout guard) */
-function flyTo(center, zoom, dur){
-  return new Promise(res=>{
-    let done=false;
-    const fin=()=>{if(!done){done=true;map.off('moveend',fin);res();}};
-    map.once('moveend', fin);
-    setTimeout(fin, dur*1000+400);
-    try{ map.flyTo(center, zoom, {duration:dur}); }
-    catch(e){ fin(); }
-  });
-}
 /* gentle pixel drift so stay-put days aren't frozen; resolve on moveend */
 function driftP(dx, dy, dur){
   return new Promise(res=>{
@@ -638,18 +642,25 @@ function driftP(dx, dy, dur){
     catch(e){ fin(); }
   });
 }
-/* {center, zoom} to frame a single day's own activity, clamped tight */
-function dayFrame(i){
-  const v = DAYVIEW[i];
-  if(!v || !v.center) return null;
-  let zoom;
-  if(v.bb && v.bb[0]<=v.bb[1] && (v.bb[1]-v.bb[0] > 1e-4 || v.bb[3]-v.bb[2] > 1e-4)){
-    try{ zoom = map.getBoundsZoom([[v.bb[0],v.bb[2]],[v.bb[1],v.bb[3]]], false, [80,80]); }
-    catch(e){ zoom = CAM.DAY_MAX_ZOOM - 1; }
-  } else {
-    zoom = CAM.DAY_MAX_ZOOM - 1; /* single-point / tiny day: comfortable close zoom */
+/* Bounds spanning a -> b (+ the day's own activity), never tighter than a city.
+   The span drives the zoom, so distance moved => how far the camera pulls back. */
+function scaleBounds(a, b, bb){
+  let minLa=Math.min(a[0],b[0]), maxLa=Math.max(a[0],b[0]);
+  let minLn=Math.min(a[1],b[1]), maxLn=Math.max(a[1],b[1]);
+  if(bb && bb[0]<=bb[1]){
+    minLa=Math.min(minLa,bb[0]); maxLa=Math.max(maxLa,bb[1]);
+    minLn=Math.min(minLn,bb[2]); maxLn=Math.max(maxLn,bb[3]);
   }
-  return { center: v.center, zoom: Math.min(zoom, CAM.DAY_MAX_ZOOM) };
+  const cLa=(minLa+maxLa)/2, cLn=(minLn+maxLn)/2;
+  const minLat = CAM.CITY_MIN_DEG;
+  const minLng = CAM.CITY_MIN_DEG/Math.max(0.25, Math.cos(cLa*RAD)); /* keep it ~square in km */
+  if(maxLa-minLa < minLat){ minLa=cLa-minLat/2; maxLa=cLa+minLat/2; }
+  if(maxLn-minLn < minLng){ minLn=cLn-minLng/2; maxLn=cLn+minLng/2; }
+  return [[minLa,minLn],[maxLa,maxLn]];
+}
+/* ease duration scaled by how far the camera is travelling this beat (seconds) */
+function flyDurFor(km){
+  return clamp(CAM.FLY_MIN_MS + CAM.FLY_PER_SQRTKM*Math.sqrt(km), CAM.FLY_MIN_MS, CAM.FLY_MAX_MS)/1000/Math.sqrt(SPEED);
 }
 
 /* ORIGINAL behaviour, preserved verbatim: one flyToBounds then a static day-tick loop */
@@ -663,37 +674,43 @@ async function playSettleClassic(step, token){
   }
 }
 
-/* NEW behaviour: camera follows the day-to-day action at an adaptive tight zoom, with a
-   per-chapter time budget so long routine stretches compress instead of dragging. */
+/* NEW behaviour: the camera follows the day-to-day action, zooming to the SCALE of
+   each move (city -> region -> ...), lingering longer the longer you stayed, and
+   compressing long routine stretches so they never drag. */
 async function playSettleFollow(step, token){
   const i0=step.i0, i1=step.i1, nDays=i1-i0+1;
-  const budget = clamp(nDays*CAM.PER_DAY_MS, CAM.SETTLE_MIN_MS, CAM.SETTLE_MAX_MS) / SPEED;
-  const flyDur = (CAM.FOLLOW_FLY_MS/1000) / Math.sqrt(SPEED);
-  const beats = Math.max(1, Math.min(nDays, Math.round(budget / (flyDur*1000 + 140))));
+  const budget = clamp(CAM.SETTLE_BASE_MS + CAM.SETTLE_PER_LOG*Math.log2(1+nDays),
+                       CAM.SETTLE_MIN_MS, CAM.SETTLE_MAX_MS) / SPEED;
+  const beats = Math.max(1, Math.min(nDays, Math.round(budget / CAM.BEAT_MS)));
   const stride = nDays / beats;
   const perBeat = budget / beats;
-  /* open on the first day's own frame (fall back to the chapter box) */
-  const first = dayFrame(i0);
-  if(first) await flyTo(first.center, first.zoom, (step.brief?0.8:1.0)/Math.sqrt(SPEED));
-  else await flyP(step.bounds, 1.0/Math.sqrt(SPEED), CAM.DAY_MAX_ZOOM);
+  let prevLocus = (DAYVIEW[i0] && DAYVIEW[i0].center) || null;
+  /* open framed at (at least) city scale on the first day */
+  if(prevLocus) await flyP(scaleBounds(prevLocus, prevLocus, DAYVIEW[i0].bb), (step.brief?0.9:1.2)/Math.sqrt(SPEED), CAM.SETTLE_MAX_ZOOM);
+  else await flyP(step.bounds, 1.2/Math.sqrt(SPEED), CAM.SETTLE_MAX_ZOOM);
   if(token!==cineToken) return;
   let breathe=0;
   for(let b=0;b<beats;b++){
     if(token!==cineToken) return;
     const dayIdx = Math.min(i1, i0 + Math.round((b+1)*stride) - 1);
     render(dayIdx); hudUpdate(dayIdx);
-    const frame = dayFrame(dayIdx);
-    const cc = map.getCenter();
-    const moved = frame && meters([cc.lat, cc.lng], frame.center) > CAM.FOLLOW_MOVE_M;
-    if(moved){
-      await flyTo(frame.center, frame.zoom, flyDur);
+    const cur = (DAYVIEW[dayIdx] && DAYVIEW[dayIdx].center) || prevLocus;
+    const movedM = (cur && prevLocus) ? meters(prevLocus, cur) : 0;
+    if(cur && movedM > CAM.FOLLOW_MOVE_M){
+      /* moved: frame the leg (origin -> now) so the zoom matches how far you went */
+      const dur = flyDurFor(movedM/1000);
+      await flyP(scaleBounds(prevLocus, cur, DAYVIEW[dayIdx].bb), dur, CAM.SETTLE_MAX_ZOOM);
+      prevLocus = cur;
+      if(token!==cineToken) return;
+      await sleep(Math.max(50, perBeat - dur*1000));
     } else {
       /* stayed put: subtle alternating drift so the frame breathes */
       const dir = (breathe++ % 2) ? 1 : -1;
-      await driftP(CAM.BREATHE_PX*dir, Math.round(CAM.BREATHE_PX*0.4)*dir, flyDur);
+      const bd = (CAM.FLY_MIN_MS/1000)/Math.sqrt(SPEED);
+      await driftP(CAM.BREATHE_PX*dir, Math.round(CAM.BREATHE_PX*0.4)*dir, bd);
+      if(token!==cineToken) return;
+      await sleep(Math.max(50, perBeat - bd*1000));
     }
-    if(token!==cineToken) return;
-    await sleep(Math.max(50, perBeat - flyDur*1000));
   }
 }
 
@@ -744,7 +761,12 @@ async function startCinema(){
   $('playBtn').textContent='⏸'; $('playBtn').setAttribute('aria-label','Pause the film');
   $('hud').classList.add('show');
   render(0,true);
-  const FLY=()=>1.3/Math.sqrt(SPEED), TRAVEL=()=>1500/SPEED;
+  const TRAVEL=()=>1500/SPEED;
+  /* between-chapter fly duration scales with the jump's span (short hop -> quick, intercontinental -> long) */
+  const travelDur = bounds => {
+    const km = meters(bounds[0], bounds[1])/1000; /* SW..NE diagonal */
+    return clamp(CAM.TRAVEL_MIN_MS + CAM.TRAVEL_PER_SQRTKM*Math.sqrt(km), CAM.TRAVEL_MIN_MS, CAM.TRAVEL_MAX_MS)/1000/Math.sqrt(SPEED);
+  };
   try{
     for(const step of FILM){
       if(token!==cineToken) return;
@@ -752,7 +774,7 @@ async function startCinema(){
         await playSettle(step, token);
         if(token!==cineToken) return;
       } else {
-        await flyP(step.bounds, FLY(), 8);
+        await flyP(step.bounds, travelDur(step.bounds), 8);
         if(token!==cineToken) return;
         hudUpdate(step.dayIdx);
         await animateTravel(step.feats, TRAVEL(), token);

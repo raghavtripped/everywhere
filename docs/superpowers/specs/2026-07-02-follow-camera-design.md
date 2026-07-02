@@ -53,44 +53,56 @@ DAYVIEW[i] = { center: [lat,lng] | null, bb: [minLa,maxLa,minLn,maxLn] | null, h
 `center` reuses the existing `locus[i]` (which already falls back to the previous day / last
 travel endpoint), so pure "visit" days don't snap the camera to null coordinates.
 
-### 4.3 Follow playback (`playSettleFollow`)
-For a chapter spanning day indices `i0..i1` (`nDays` days):
+### 4.3 Follow playback (`playSettleFollow`) — zoom driven by the SCALE of movement
+The key idea (per user feedback): **the camera zooms to the scale of what changed**, not to
+each day's own tight activity. A small in-city hop stays at city scale; a cross-region day-trip
+pulls back to state/regional scale; the big country/continent jumps are the between-chapter
+travel steps (§4.5), which already fit both places. For a chapter spanning `i0..i1` (`nDays`):
 
-1. **Time budget** — `budget = clamp(nDays * PER_DAY_MS, SETTLE_MIN_MS, SETTLE_MAX_MS) / SPEED`.
-   Long routine chapters compress toward the cap; short/eventful ones linger. Fixes the
-   Indore-drag.
-2. **Beats** — sample the chapter into `beats = min(nDays, round(budget / perBeat))` evenly
-   spaced day indices. Each beat renders cumulatively up to its day (`render(dayIdx)`), updates
-   the HUD, and moves the camera. Batching days keeps a 118-day chapter from firing 118 flights.
-3. **Per-day framing** — `dayFrame(i)` returns `{center, zoom}`:
-   - zoom from the day's own bbox via `map.getBoundsZoom(bb, false, pad)`, clamped to
-     `DAY_MAX_ZOOM` (never past ~street level); single-point days use a comfortable close zoom.
-   - Never zoom out past the chapter frame.
-4. **Motion decision** per beat:
-   - If the day's locus moved meaningfully from the current camera center
-     (`> FOLLOW_MOVE_M` meters) or its zoom differs → eased `flyTo(center, zoom, FOLLOW_FLY_MS)`
-     → the camera visibly tracks the movement.
-   - Else (you stayed put) → **breathe**: a subtle `panBy` drift (a few px) so the frame is
-     never dead-frozen. Uses `panBy` (not fractional zoom) so it works at the default
-     `zoomSnap` and doesn't alter classic framing.
-5. **Interruption safety** — `cineToken` is re-checked before and after every `await`
-   (fly / drift / dwell), identical discipline to the current code. Scrub / new-file / replay
-   invalidate cleanly.
+1. **Linger budget (log of stay length)** —
+   `budget = clamp(SETTLE_BASE_MS + SETTLE_PER_LOG*log2(1+nDays), SETTLE_MIN_MS, SETTLE_MAX_MS) / SPEED`.
+   A 1-day stop registers near the floor; a 7-day stay gets meaningfully more; a 30- or
+   118-day stay is longer still but capped — so long routine stretches never drag (Indore fix)
+   while duration still *reads* as "you were here a while."
+2. **Beats** — `beats = clamp(round(budget / BEAT_MS), 1, nDays)`, evenly sampling day indices.
+   Each beat renders cumulatively up to its day, updates the HUD, and moves the camera. Batching
+   keeps a 118-day chapter from firing 118 flights.
+3. **Scale framing** — `scaleBounds(prevLocus, curLocus, dayBBox)` returns a bounding box
+   spanning where you *were* and where you *are now* (unioned with the day's own activity),
+   floored to a whole-city span (`CITY_MIN_DEG` ≈ 15 km, longitude corrected by `cos(lat)`).
+   The span drives the zoom via `flyToBounds`, so *distance moved ⇒ how far the camera pulls
+   back*. Clamped tight by `SETTLE_MAX_ZOOM`.
+4. **Motion decision** per beat, on `movedM = meters(prevLocus, curLocus)`:
+   - `movedM > FOLLOW_MOVE_M` → eased `flyToBounds(scaleBounds(...))` over `flyDurFor(km)`
+     (duration grows with `sqrt(distance)`, so a cross-region move glides longer than an
+     in-city nudge). Then `prevLocus = curLocus`.
+   - else (stayed put) → **breathe**: a subtle `panBy` drift so the frame is never dead-frozen
+     (works at default `zoomSnap`, leaves classic framing untouched).
+5. **Interruption safety** — `cineToken` re-checked before/after every `await` (fly / drift /
+   dwell). Scrub / new-file / replay invalidate cleanly.
 
-### 4.4 Tunables (named constants at the top of the cinema runtime)
+### 4.4 Tunables (named `CAM` block at the top of the cinema runtime)
 ```
 CAM = {
-  SETTLE_MAX_MS: 6000,   // hard cap on time in any one chapter (before speed)
-  SETTLE_MIN_MS: 1800,   // floor so short stays still register
-  PER_DAY_MS:    900,    // nominal budget contribution per day
-  DAY_MAX_ZOOM:  15,     // never zoom tighter than this
-  FOLLOW_FLY_MS: 650,    // per-beat camera ease duration (before speed)
-  FOLLOW_MOVE_M: 300,    // min metres of locus movement to trigger a fly vs a breathe
-  BREATHE_PX:    26      // pixel drift on stay-put days
+  SETTLE_MIN_MS: 2200, SETTLE_MAX_MS: 7000,   // linger floor / cap (pre-speed)
+  SETTLE_BASE_MS: 1500, SETTLE_PER_LOG: 1000, // linger = base + per_log * log2(1+days)
+  BEAT_MS: 800,                               // target wall-time per camera beat
+  CITY_MIN_DEG: 0.14,                         // ~15km min framed span (whole-city floor)
+  SETTLE_MAX_ZOOM: 13,                        // never zoom in tighter than this
+  FLY_MIN_MS: 450, FLY_MAX_MS: 1700, FLY_PER_SQRTKM: 120,   // settle ease vs distance moved
+  FOLLOW_MOVE_M: 400, BREATHE_PX: 24,         // stay-put threshold / breathe drift
+  TRAVEL_MIN_MS: 1100, TRAVEL_MAX_MS: 2800, TRAVEL_PER_SQRTKM: 20  // between-chapter fly vs jump span
 }
 ```
-Speed chip scales fly/dwell by `1/sqrt(SPEED)` (fly) and `1/SPEED` (dwell), matching the
-existing "fast still looks like flying" behavior.
+Speed chip scales fly/dwell by `1/sqrt(SPEED)` and `1/SPEED`, matching the existing
+"fast still looks like flying" behavior.
+
+### 4.5 Between-chapter travel — fly duration also scales with jump span
+The travel step's zoom-out (before `animateTravel` draws the arc) now uses
+`travelDur(bounds)` — `clamp(TRAVEL_MIN_MS + TRAVEL_PER_SQRTKM*sqrt(spanKm), …)` — so a short
+regional hop flies quickly and an intercontinental flight gets a longer, more cinematic glide.
+The bounds (union of departure + arrival chapters + the route) already set the zoom level, which
+is what produces the country/continent framing for big jumps.
 
 ## 5. Structure of the change (all in `index.html`)
 1. HTML: add `#camBtn` chip to `#scrubBar`.
